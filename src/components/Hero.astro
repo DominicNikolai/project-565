@@ -1,0 +1,299 @@
+<div id='fluid'></div>
+
+<script>
+  import {
+  WebGLRenderer,
+  Scene,
+  Color,
+  OrthographicCamera,
+  Vector2,
+  Vector3,
+  ShaderMaterial,
+  PlaneGeometry,
+  Mesh
+} from 'three';
+
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+
+let renderer, scene, camera;
+let composer, bloomPass, filmGrainPass;
+let fluidMaterial, fluidMesh;
+const startTime = Date.now();
+const mousePosition = new Vector2(0.5, 0.5);
+const prevMousePositions = [];
+const MAX_TRAIL_LENGTH = 20;
+
+let lastMouseMoveTime = Date.now();
+let isMouseMoving = false;
+const mouseVelocity = new Vector2(0, 0);
+const lastMousePosition = new Vector2(0.5, 0.5);
+let fadeOpacity = 1.0;
+const FADE_DELAY = 1000;
+const FADE_DURATION = 1500;
+const INERTIA_FACTOR = 0.95;
+
+const FilmGrainShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+    iTime: { value: 0 },
+    iResolution: { value: new Vector3() },
+    intensity: { value: 0.075 }
+  },
+  vertexShader: `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: `
+    uniform sampler2D tDiffuse;
+    uniform float iTime;
+    uniform vec3 iResolution;
+    uniform float intensity;
+    varying vec2 vUv;
+
+    #define SHOW_NOISE 0
+    #define SRGB 0
+    #define BLEND_MODE 0
+    #define SPEED 2.0
+    #define MEAN 0.0
+    #define VARIANCE 0.5
+
+    vec3 channel_mix(vec3 a, vec3 b, vec3 w) {
+      return vec3(mix(a.r, b.r, w.r), mix(a.g, b.g, w.g), mix(a.b, b.b, w.b));
+    }
+
+    float gaussian(float z, float u, float o) {
+      return (1.0 / (o * sqrt(2.0 * 3.1415))) * exp(-(((z - u) * (z - u)) / (2.0 * (o * o))));
+    }
+
+    vec3 screen(vec3 a, vec3 b, float w) {
+      return mix(a, vec3(1.0) - (vec3(1.0) - a) * (vec3(1.0) - b), w);
+    }
+
+    vec3 overlay(vec3 a, vec3 b, float w) {
+      return mix(a, channel_mix(
+        2.0 * a * b,
+        vec3(1.0) - 2.0 * (vec3(1.0) - a) * (vec3(1.0) - b),
+        step(vec3(0.5), a)
+      ), w);
+    }
+
+    vec3 soft_light(vec3 a, vec3 b, float w) {
+      return mix(a, pow(a, pow(vec3(2.0), 2.0 * (vec3(0.5) - b))), w);
+    }
+
+    void main() {
+      vec2 uv = vUv;
+      vec4 color = texture2D(tDiffuse, uv);
+
+      float t = iTime * float(SPEED);
+      float seed = dot(uv, vec2(12.9898, 78.233));
+      float noise = fract(sin(seed) * 43758.5453 + t);
+      noise = gaussian(noise, float(MEAN), float(VARIANCE) * float(VARIANCE));
+
+      float w = intensity;
+      vec3 grain = vec3(noise) * (1.0 - color.rgb);
+
+      color.rgb += grain * w;
+      gl_FragColor = color;
+    }
+  `
+};
+
+function init() {
+  renderer = new WebGLRenderer({ antialias: true, alpha: false });
+  renderer.setClearColor(0x000000, 1);
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setPixelRatio(window.devicePixelRatio);
+  document.getElementById('fluid').appendChild(renderer.domElement);
+
+  scene = new Scene();
+  scene.background = new Color(0x000000);
+  camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
+
+  for (let i = 0; i < MAX_TRAIL_LENGTH; i++) {
+    prevMousePositions.push(new Vector2(0.5, 0.5));
+  }
+
+  fluidMaterial = new ShaderMaterial({
+    uniforms: {
+      iTime: { value: 0 },
+      iResolution: { value: new Vector3(window.innerWidth, window.innerHeight, 1) },
+      iMouse: { value: new Vector2(0.5, 0.5) },
+      iPrevMouse: {
+        value: Array(MAX_TRAIL_LENGTH).fill().map(() => new Vector2(0.5, 0.5))
+      },
+      iOpacity: { value: 1.0 }
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float iTime;
+      uniform vec3 iResolution;
+      uniform vec2 iMouse;
+      uniform vec2 iPrevMouse[${MAX_TRAIL_LENGTH}];
+      uniform float iOpacity;
+      varying vec2 vUv;
+
+      #define FT 0.0025
+      #define CI vec3(1)
+
+      float hash(vec2 p){
+        return fract(sin(dot(p,vec2(127.1,311.7))) * 43758.5453123);
+      }
+
+      float noise(vec2 p){
+        vec2 i=floor(p),f=fract(p);
+        f*=f*f*(3.-2.*f);
+        return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),
+                   mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);
+      }
+
+      float metaball(vec2 p,float r){
+        return noise(vec2(FT,1)/r)/dot(p,p);
+      }
+
+      vec3 blob(vec2 p,vec2 m,float i){
+        float r=metaball(p-m,0.5);
+        r=max(r,0.2);
+        r*=FT*2.0*i;
+        return r>0.5?vec3(step(0.1,r*r*r)):vec3(1.0)*r;
+      }
+
+      void main(){
+        vec2 uv=(gl_FragCoord.xy/iResolution.xy*2.0-1.0)
+        *vec2(iResolution.x/iResolution.y,1.0);
+
+        vec2 m=(iMouse*2.0-1.0)
+        *vec2(iResolution.x/iResolution.y,1.0);
+
+        vec3 c=blob(uv,m,1.0);
+
+        for(int i=0;i<${MAX_TRAIL_LENGTH};i++){
+          vec2 p=(iPrevMouse[i]*2.0-1.0)
+          *vec2(iResolution.x/iResolution.y,1.0);
+          float t=1.0-float(i)/float(${MAX_TRAIL_LENGTH});
+          c+=blob(uv,p,t*0.7);
+        }
+
+        gl_FragColor=vec4(c*iOpacity,1.0);
+      }
+    `,
+    transparent: false
+  });
+
+  const geometry = new PlaneGeometry(2, 2);
+  fluidMesh = new Mesh(geometry, fluidMaterial);
+  scene.add(fluidMesh);
+
+  composer = new EffectComposer(renderer);
+  composer.addPass(new RenderPass(scene, camera));
+
+  bloomPass = new UnrealBloomPass(
+    new Vector2(window.innerWidth, window.innerHeight),
+    1.0,
+    0.7,
+    0.2
+  );
+  composer.addPass(bloomPass);
+
+  filmGrainPass = new ShaderPass(FilmGrainShader);
+  filmGrainPass.uniforms.iResolution.value.set(window.innerWidth, window.innerHeight, 1);
+  composer.addPass(filmGrainPass);
+
+  window.addEventListener('resize', onWindowResize);
+  window.addEventListener('mousemove', e => updateMousePosition(e.clientX, e.clientY));
+
+  animate();
+}
+
+function onWindowResize() {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+  composer.setSize(w, h);
+
+  fluidMaterial.uniforms.iResolution.value.set(w, h, 1);
+  filmGrainPass.uniforms.iResolution.value.set(w, h, 1);
+}
+
+function updateMousePosition(x, y) {
+  const rect = renderer.domElement.getBoundingClientRect();
+  const nx = (x - rect.left) / rect.width;
+  const ny = 1 - (y - rect.top) / rect.height;
+
+  mouseVelocity.x = nx - mousePosition.x;
+  mouseVelocity.y = ny - mousePosition.y;
+
+  mousePosition.set(nx, ny);
+  lastMousePosition.copy(mousePosition);
+
+  isMouseMoving = true;
+  lastMouseMoveTime = Date.now();
+
+  fadeOpacity = Math.min(fadeOpacity + 0.1, 1);
+
+  fluidMaterial.uniforms.iMouse.value.copy(mousePosition);
+  fluidMaterial.uniforms.iOpacity.value = fadeOpacity;
+}
+
+function updateTrailPositions() {
+  if (!isMouseMoving) {
+    mouseVelocity.multiplyScalar(INERTIA_FACTOR);
+
+    if (mouseVelocity.length() > 0.0001) {
+      mousePosition.add(mouseVelocity);
+      mousePosition.clamp(new Vector2(0,0), new Vector2(1,1));
+      fluidMaterial.uniforms.iMouse.value.copy(mousePosition);
+    }
+  }
+
+  prevMousePositions.pop();
+  prevMousePositions.unshift(mousePosition.clone());
+
+  for (let i = 0; i < MAX_TRAIL_LENGTH; i++) {
+    fluidMaterial.uniforms.iPrevMouse.value[i].copy(prevMousePositions[i]);
+  }
+}
+
+function updateFadeEffect() {
+  const t = Date.now() - lastMouseMoveTime;
+
+  if (t > FADE_DELAY) {
+    const p = Math.min(1, (t - FADE_DELAY) / FADE_DURATION);
+    fadeOpacity = 1 - p;
+    fluidMaterial.uniforms.iOpacity.value = Math.max(0, fadeOpacity);
+  }
+
+  if (mouseVelocity.length() < 0.0001) {
+    isMouseMoving = false;
+  }
+}
+
+function animate() {
+  requestAnimationFrame(animate);
+
+  updateTrailPositions();
+  updateFadeEffect();
+
+  const t = (Date.now() - startTime) / 1000;
+  fluidMaterial.uniforms.iTime.value = t;
+  filmGrainPass.uniforms.iTime.value = t;
+
+  composer.render();
+}
+
+window.addEventListener('load', init);
+</script>
