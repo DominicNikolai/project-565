@@ -212,7 +212,6 @@
       1
     );
     composer.addPass(filmGrainPass);
-
     window.addEventListener('resize', onWindowResize);
     window.addEventListener('mousemove', e =>
       updateMousePosition(e.clientX, e.clientY)
@@ -224,11 +223,9 @@
   function onWindowResize() {
     const w = window.innerWidth;
     const h = window.innerHeight;
-
     camera.updateProjectionMatrix();
     renderer.setSize(w, h);
     composer.setSize(w, h);
-
     fluidMaterial.uniforms.iResolution.value.set(w, h, 1);
     filmGrainPass.uniforms.iResolution.value.set(w, h, 1);
   }
