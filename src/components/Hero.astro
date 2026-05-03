@@ -2,54 +2,54 @@
 
 <script>
   import {
-  WebGLRenderer,
-  Scene,
-  Color,
-  OrthographicCamera,
-  Vector2,
-  Vector3,
-  ShaderMaterial,
-  PlaneGeometry,
-  Mesh
-} from 'three';
+    WebGLRenderer,
+    Scene,
+    Color,
+    OrthographicCamera,
+    Vector2,
+    Vector3,
+    ShaderMaterial,
+    PlaneGeometry,
+    Mesh
+  } from 'three';
 
-import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+  import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+  import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+  import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+  import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 
-let renderer, scene, camera;
-let composer, bloomPass, filmGrainPass;
-let fluidMaterial, fluidMesh;
-const startTime = Date.now();
-const mousePosition = new Vector2(0.5, 0.5);
-const prevMousePositions = [];
-const MAX_TRAIL_LENGTH = 20;
+  let renderer, scene, camera;
+  let composer, bloomPass, filmGrainPass;
+  let fluidMaterial, fluidMesh;
+  const startTime = Date.now();
+  const mousePosition = new Vector2(0.5, 0.5);
+  const prevMousePositions = [];
+  const MAX_TRAIL_LENGTH = 20;
 
-let lastMouseMoveTime = Date.now();
-let isMouseMoving = false;
-const mouseVelocity = new Vector2(0, 0);
-const lastMousePosition = new Vector2(0.5, 0.5);
-let fadeOpacity = 1.0;
-const FADE_DELAY = 1000;
-const FADE_DURATION = 1500;
-const INERTIA_FACTOR = 0.95;
+  let lastMouseMoveTime = Date.now();
+  let isMouseMoving = false;
+  const mouseVelocity = new Vector2(0, 0);
+  const lastMousePosition = new Vector2(0.5, 0.5);
+  let fadeOpacity = 1.0;
+  const FADE_DELAY = 1000;
+  const FADE_DURATION = 1500;
+  const INERTIA_FACTOR = 0.95;
 
-const FilmGrainShader = {
-  uniforms: {
-    tDiffuse: { value: null },
-    iTime: { value: 0 },
-    iResolution: { value: new Vector3() },
-    intensity: { value: 0.075 }
-  },
-  vertexShader: `
+  const FilmGrainShader = {
+    uniforms: {
+      tDiffuse: { value: null },
+      iTime: { value: 0 },
+      iResolution: { value: new Vector3() },
+      intensity: { value: 0.075 }
+    },
+    vertexShader: `
     varying vec2 vUv;
     void main() {
       vUv = uv;
       gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
     }
   `,
-  fragmentShader: `
+    fragmentShader: `
     uniform sampler2D tDiffuse;
     uniform float iTime;
     uniform vec3 iResolution;
@@ -103,41 +103,45 @@ const FilmGrainShader = {
       gl_FragColor = color;
     }
   `
-};
+  };
 
-function init() {
-  renderer = new WebGLRenderer({ antialias: true, alpha: false });
-  renderer.setClearColor(0x000000, 1);
-  renderer.setSize(window.innerWidth, window.innerHeight);
-  renderer.setPixelRatio(window.devicePixelRatio);
-  document.getElementById('fluid').appendChild(renderer.domElement);
+  function init() {
+    renderer = new WebGLRenderer({ antialias: true, alpha: false });
+    renderer.setClearColor(0x000000, 1);
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(window.devicePixelRatio);
+    document.getElementById('fluid').appendChild(renderer.domElement);
 
-  scene = new Scene();
-  scene.background = new Color(0x000000);
-  camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    scene = new Scene();
+    scene.background = new Color(0x000000);
+    camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
-  for (let i = 0; i < MAX_TRAIL_LENGTH; i++) {
-    prevMousePositions.push(new Vector2(0.5, 0.5));
-  }
+    for (let i = 0; i < MAX_TRAIL_LENGTH; i++) {
+      prevMousePositions.push(new Vector2(0.5, 0.5));
+    }
 
-  fluidMaterial = new ShaderMaterial({
-    uniforms: {
-      iTime: { value: 0 },
-      iResolution: { value: new Vector3(window.innerWidth, window.innerHeight, 1) },
-      iMouse: { value: new Vector2(0.5, 0.5) },
-      iPrevMouse: {
-        value: Array(MAX_TRAIL_LENGTH).fill().map(() => new Vector2(0.5, 0.5))
+    fluidMaterial = new ShaderMaterial({
+      uniforms: {
+        iTime: { value: 0 },
+        iResolution: {
+          value: new Vector3(window.innerWidth, window.innerHeight, 1)
+        },
+        iMouse: { value: new Vector2(0.5, 0.5) },
+        iPrevMouse: {
+          value: Array(MAX_TRAIL_LENGTH)
+            .fill()
+            .map(() => new Vector2(0.5, 0.5))
+        },
+        iOpacity: { value: 1.0 }
       },
-      iOpacity: { value: 1.0 }
-    },
-    vertexShader: `
+      vertexShader: `
       varying vec2 vUv;
       void main() {
         vUv = uv;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }
     `,
-    fragmentShader: `
+      fragmentShader: `
       uniform float iTime;
       uniform vec3 iResolution;
       uniform vec2 iMouse;
@@ -189,111 +193,117 @@ function init() {
         gl_FragColor=vec4(c*iOpacity,1.0);
       }
     `,
-    transparent: false
-  });
+      transparent: false
+    });
 
-  const geometry = new PlaneGeometry(2, 2);
-  fluidMesh = new Mesh(geometry, fluidMaterial);
-  scene.add(fluidMesh);
+    const geometry = new PlaneGeometry(2, 2);
+    fluidMesh = new Mesh(geometry, fluidMaterial);
+    scene.add(fluidMesh);
 
-  composer = new EffectComposer(renderer);
-  composer.addPass(new RenderPass(scene, camera));
+    composer = new EffectComposer(renderer);
+    composer.addPass(new RenderPass(scene, camera));
 
-  bloomPass = new UnrealBloomPass(
-    new Vector2(window.innerWidth, window.innerHeight),
-    1.0,
-    0.7,
-    0.2
-  );
-  composer.addPass(bloomPass);
+    bloomPass = new UnrealBloomPass(
+      new Vector2(window.innerWidth, window.innerHeight),
+      1.0,
+      0.7,
+      0.2
+    );
+    composer.addPass(bloomPass);
 
-  filmGrainPass = new ShaderPass(FilmGrainShader);
-  filmGrainPass.uniforms.iResolution.value.set(window.innerWidth, window.innerHeight, 1);
-  composer.addPass(filmGrainPass);
+    filmGrainPass = new ShaderPass(FilmGrainShader);
+    filmGrainPass.uniforms.iResolution.value.set(
+      window.innerWidth,
+      window.innerHeight,
+      1
+    );
+    composer.addPass(filmGrainPass);
 
-  window.addEventListener('resize', onWindowResize);
-  window.addEventListener('mousemove', e => updateMousePosition(e.clientX, e.clientY));
+    window.addEventListener('resize', onWindowResize);
+    window.addEventListener('mousemove', e =>
+      updateMousePosition(e.clientX, e.clientY)
+    );
 
-  animate();
-}
+    animate();
+  }
 
-function onWindowResize() {
-  const w = window.innerWidth;
-  const h = window.innerHeight;
+  function onWindowResize() {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
 
-  camera.updateProjectionMatrix();
-  renderer.setSize(w, h);
-  composer.setSize(w, h);
+    camera.updateProjectionMatrix();
+    renderer.setSize(w, h);
+    composer.setSize(w, h);
 
-  fluidMaterial.uniforms.iResolution.value.set(w, h, 1);
-  filmGrainPass.uniforms.iResolution.value.set(w, h, 1);
-}
+    fluidMaterial.uniforms.iResolution.value.set(w, h, 1);
+    filmGrainPass.uniforms.iResolution.value.set(w, h, 1);
+  }
 
-function updateMousePosition(x, y) {
-  const rect = renderer.domElement.getBoundingClientRect();
-  const nx = (x - rect.left) / rect.width;
-  const ny = 1 - (y - rect.top) / rect.height;
+  function updateMousePosition(x, y) {
+    const rect = renderer.domElement.getBoundingClientRect();
+    const nx = (x - rect.left) / rect.width;
+    const ny = 1 - (y - rect.top) / rect.height;
 
-  mouseVelocity.x = nx - mousePosition.x;
-  mouseVelocity.y = ny - mousePosition.y;
+    mouseVelocity.x = nx - mousePosition.x;
+    mouseVelocity.y = ny - mousePosition.y;
 
-  mousePosition.set(nx, ny);
-  lastMousePosition.copy(mousePosition);
+    mousePosition.set(nx, ny);
+    lastMousePosition.copy(mousePosition);
 
-  isMouseMoving = true;
-  lastMouseMoveTime = Date.now();
+    isMouseMoving = true;
+    lastMouseMoveTime = Date.now();
 
-  fadeOpacity = Math.min(fadeOpacity + 0.1, 1);
+    fadeOpacity = Math.min(fadeOpacity + 0.1, 1);
 
-  fluidMaterial.uniforms.iMouse.value.copy(mousePosition);
-  fluidMaterial.uniforms.iOpacity.value = fadeOpacity;
-}
+    fluidMaterial.uniforms.iMouse.value.copy(mousePosition);
+    fluidMaterial.uniforms.iOpacity.value = fadeOpacity;
+  }
 
-function updateTrailPositions() {
-  if (!isMouseMoving) {
-    mouseVelocity.multiplyScalar(INERTIA_FACTOR);
+  function updateTrailPositions() {
+    if (!isMouseMoving) {
+      mouseVelocity.multiplyScalar(INERTIA_FACTOR);
 
-    if (mouseVelocity.length() > 0.0001) {
-      mousePosition.add(mouseVelocity);
-      mousePosition.clamp(new Vector2(0,0), new Vector2(1,1));
-      fluidMaterial.uniforms.iMouse.value.copy(mousePosition);
+      if (mouseVelocity.length() > 0.0001) {
+        mousePosition.add(mouseVelocity);
+        mousePosition.clamp(new Vector2(0, 0), new Vector2(1, 1));
+        fluidMaterial.uniforms.iMouse.value.copy(mousePosition);
+      }
+    }
+
+    prevMousePositions.pop();
+    prevMousePositions.unshift(mousePosition.clone());
+
+    for (let i = 0; i < MAX_TRAIL_LENGTH; i++) {
+      fluidMaterial.uniforms.iPrevMouse.value[i].copy(prevMousePositions[i]);
     }
   }
 
-  prevMousePositions.pop();
-  prevMousePositions.unshift(mousePosition.clone());
+  function updateFadeEffect() {
+    const t = Date.now() - lastMouseMoveTime;
 
-  for (let i = 0; i < MAX_TRAIL_LENGTH; i++) {
-    fluidMaterial.uniforms.iPrevMouse.value[i].copy(prevMousePositions[i]);
-  }
-}
+    if (t > FADE_DELAY) {
+      const p = Math.min(1, (t - FADE_DELAY) / FADE_DURATION);
+      fadeOpacity = 1 - p;
+      fluidMaterial.uniforms.iOpacity.value = Math.max(0, fadeOpacity);
+    }
 
-function updateFadeEffect() {
-  const t = Date.now() - lastMouseMoveTime;
-
-  if (t > FADE_DELAY) {
-    const p = Math.min(1, (t - FADE_DELAY) / FADE_DURATION);
-    fadeOpacity = 1 - p;
-    fluidMaterial.uniforms.iOpacity.value = Math.max(0, fadeOpacity);
+    if (mouseVelocity.length() < 0.0001) {
+      isMouseMoving = false;
+    }
   }
 
-  if (mouseVelocity.length() < 0.0001) {
-    isMouseMoving = false;
+  function animate() {
+    requestAnimationFrame(animate);
+
+    updateTrailPositions();
+    updateFadeEffect();
+
+    const t = (Date.now() - startTime) / 1000;
+    fluidMaterial.uniforms.iTime.value = t;
+    filmGrainPass.uniforms.iTime.value = t;
+
+    composer.render();
   }
-}
 
-function animate() {
-  requestAnimationFrame(animate);
-
-  updateTrailPositions();
-  updateFadeEffect();
-
-  const t = (Date.now() - startTime) / 1000;
-  fluidMaterial.uniforms.iTime.value = t;
-  filmGrainPass.uniforms.iTime.value = t;
-
-  composer.render();
-}
-
-window.addEventListener('load', init);
+  window.addEventListener('load', init);
 </script>
